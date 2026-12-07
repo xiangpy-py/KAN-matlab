@@ -1,0 +1,21 @@
+# MATLAB
+*.asv
+*.autosave
+*.m~
+*.slxc
+slprj/
+*.slx.r*
+
+# OS / editors
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.pyc
+
+# Git
+*.orig
+*.rej

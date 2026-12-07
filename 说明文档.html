@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>复合智能函数逼近控制系统</title>
+<style>
+:root { --ink:#1f2328; --muted:#57606a; --line:#d0d7de; --accent:#0b5cad; }
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto; max-width: 900px; padding: 48px 40px 80px;
+  font-family: "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+  color: var(--ink); background: #fff;
+  font-size: 15.5px; line-height: 1.85;
+}
+h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: .5px; }
+h2 { font-size: 21px; margin: 42px 0 12px; padding-bottom: 6px;
+     border-bottom: 2px solid var(--line); }
+h3 { font-size: 17px; margin: 28px 0 8px; color: var(--accent); }
+p { margin: 10px 0; text-align: justify; }
+code { background: #f3f4f6; padding: 1px 5px; border-radius: 4px;
+       font-family: Consolas, "Courier New", monospace; font-size: 13.5px; }
+pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px;
+      padding: 14px 16px; overflow-x: auto; line-height: 1.55; }
+pre code { background: none; padding: 0; }
+img { display: block; max-width: 100%; margin: 18px auto 6px;
+      border: 1px solid #eaeef2; border-radius: 6px; }
+figure { margin: 22px 0; }
+figcaption { text-align: center; color: var(--muted); font-size: 13.5px; margin-top: 6px; }
+table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 14px; }
+th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; }
+th { background: #f6f8fa; font-weight: 600; }
+tr:nth-child(even) td { background: #fbfcfd; }
+blockquote { margin: 14px 0; padding: 8px 16px; color: var(--muted);
+             border-left: 4px solid var(--line); background: #fafbfc; }
+ul, ol { padding-left: 26px; }
+li { margin: 4px 0; }
+hr { border: none; border-top: 1px solid var(--line); margin: 32px 0; }
+.meta { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+@media print {
+  body { max-width: none; padding: 0 8mm; font-size: 12.5pt; }
+  h2 { page-break-after: avoid; }
+  img, table, pre { page-break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+<h1>复合智能函数逼近控制系统</h1>
+<p><strong>模糊控制 · 神经控制（KAN） · 进化控制 三单元协同</strong></p>
+<h2>1 任务与设计思路</h2>
+<p>实验要求做一个控制系统并写说明文档，必须同时使用模糊控制、神经控制、进化控制，并说明三者各承担什么工作；交付 MATLAB 文件、Simulink 文件和控制图。</p>
+<p>本实验把「逼近一个复杂函数」作为系统的控制任务：给定复杂函数 <code>f(x1,x2)</code>，系统输出 <code>ŷ</code> 去逼近它，逼近误差 <code>e = f − ŷ</code> 就是系统要抑制的被调量。系统不是一个网络，而是由三个控制单元组成的复合体：</p>
+<ul><li><strong>模糊控制单元</strong>：用可解释的规则基逼近函数的<strong>全局低频趋势</strong>（大尺度形状）；</li><li><strong>神经控制单元</strong>：用 KAN 的 B 样条边函数逼近<strong>细节残差</strong>（高频、局部结构）；</li><li><strong>进化控制单元</strong>：离线搜索两个单元的结构与超参数（规则数、隶属函数宽度、KAN 宽度、样条网格、正则强度），决定精度与复杂度的分配。</li></ul>
+<p>这样三者的分工不是"三个方案比谁好"，而是"一条流水线上的三道工序"：模糊定骨架、KAN 补细节、GA 定结构。系统还带一个闭环应用：把复合逼近器作为前馈控制器，PID 作反馈，让被控对象跟踪由 <code>f</code> 生成的复杂参考轨迹，验证逼近器的实际控制价值。</p>
+<h2>2 系统总体结构</h2>
+<figure><img src="figs/fig_system.png" alt="图 1 系统控制框图"><figcaption>图 1 系统控制框图</figcaption></figure>
+<p>系统的信号流（图 1 上半部分）：</p>
+<ol><li>输入 <code>x=(x1,x2)</code> 同时送入模糊单元与神经单元；</li><li>模糊单元输出 <code>ŷ_F</code>，神经单元输出 <code>ŷ_K</code>，两者相加得到复合输出 <code>ŷ = ŷ_F + ŷ_K</code>；</li><li>训练阶段用真值 <code>f</code> 计算误差 <code>e</code>，作为教学信号回传给两个单元（误差反馈学习）；测试阶段所有参数冻结，只做前向计算，<strong>不在测试点上读取真值</strong>，保证指标可信；</li><li>进化单元在验证集上评估不同结构组合的精度，输出最优结构参数。</li></ol>
+<p>闭环应用（图 1 下半部分）把复合输出作为参考前馈，PID 抑制对象动态与扰动，GA 同时整定前馈增益与 PID 参数。</p>
+<table><thead><tr><th>控制单元</th><th>承担的工作</th><th>具体实现</th><th>在结果中的体现</th></tr></thead><tbody><tr><td>模糊控制</td><td>全局趋势、可解释粗模型</td><td>Sugeno 模糊系统，<code>n_r×n_r</code> 条规则，高斯隶属函数，线性后件用岭回归求解</td><td>单独使用时 RMSE 见第 7 节；为 KAN 提供低误差残差目标</td></tr><tr><td>神经控制</td><td>细节逼近、主精度来源</td><td>KAN：每条边 <code>φ(x)=w_b·silu(x)+w_s·Σc_iB_i(x)</code>，Cox–de Boor 基函数，解析梯度 + Adam + L1</td><td>同结构 KAN 的误差被复合系统降低约 2.8 倍</td></tr><tr><td>进化控制</td><td>结构与超参数寻优，决定精度/复杂度分配</td><td>带整数约束的 GA，适应度 = 验证 RMSE + 复杂度惩罚</td><td>进化出的结构 <code>n_r, σ, w, G, λ</code> 写入最终模型</td></tr></tbody></table>
+<p>从控制学的角度看，三个单元各就各位：模糊单元与 KAN 都是<strong>前馈补偿/逆模型</strong>，根据输入提前给出控制量，不读取被控对象输出；<strong>反馈</strong>回路由 PID 单独承担；GA 是<strong>离线整定器</strong>，在训练前决定结构与参数。整体结构属于「前馈补偿 + PID 反馈 + 离线进化整定」的复合控制，三个单元各自负责其中一段，分工明确：逼近精度决定前馈质量，PID 只处理剩余模型误差与对象动态。</p>
+<h2>3 逼近对象与数据</h2>
+<p>目标函数取一个多尺度、不可分离的光滑函数：</p>
+<pre><code>f(x1,x2) = sin(3πx1)·cos(2πx2)
+         + 0.5·exp(−4(x1²+x2²))
+         + 0.3·x1·x2
+         + 0.2·sin(3π(x1+x2))</code></pre>
+<p>定义域 <code>[−1,1]²</code>，函数值范围约 <code>[−1.16, 1.64]</code>。它同时包含二维乘积型振荡（<code>sin·cos</code>）、中心高斯隆起、双线性耦合和沿对角线的行波，能同时考验三项能力：局部细节（样条）、全局形状（规则基）、结构选择（进化）。</p>
+<figure><img src="figs/fig_target.png" alt="图 2 目标函数曲面与训练采样点"><figcaption>图 2 目标函数曲面与训练采样点</figcaption></figure>
+<p>数据设置：训练集为 <code>[−1,1]²</code> 上 <code>31×31</code> 均匀网格加 200 个随机点（共 1161 点），验证集 <code>13×13</code>（169 点），测试集 <code>81×81</code>（6561 点，比训练网格密 2.6 倍，用于检查网格之间的泛化）。固定随机种子，保证可复现。</p>
+<h2>4 神经控制单元：KAN</h2>
+<h3>4.1 原理</h3>
+<p>Kolmogorov–Arnold 表示定理指出，多元连续函数可以写成有限个一元连续函数与加法的复合。KAN 把这个思想做成网络：<strong>没有线性权重，每条边是一个可学习的一元函数</strong>，用 B 样条参数化：</p>
+<pre><code>φ(x) = w_b · silu(x) + w_s · Σ_{m=1}^{G+k} c_m · B_{m,k}(x)</code></pre>
+<p>其中 <code>silu(x)=x/(1+e^{−x})</code> 是残差基函数，<code>B_{m,k}</code> 是 <code>k=3</code> 阶、<code>G</code> 个区间的均匀钳制 B 样条基，<code>c_m</code> 是可学习系数。网络结构为 <code>[2, 3, 1]</code> 时，总参数量为 <code>3·w·(G+k+2)</code>。</p>
+<p>与 MLP 相比，KAN 把"激活函数"从节点搬到边上，参数直接控制函数的形状，因此更接近"用样条拟合函数"的直觉；相关综述与后续研究可参考 <a href="https://arxiv.org/abs/2404.19756">KAN 原始论文</a> 与 <a href="https://arxiv.org/abs/2408.10205">KAN 2.0</a>。</p>
+<h3>4.2 实现要点</h3>
+<ul><li><strong>基函数</strong>：从零实现 Cox–de Boor 递推，不使用 Curve Fitting 工具箱；首尾节点各重复 <code>k+1</code> 次，区间左闭右开、最后区间包含右端点，保证单位分解 <code>Σ B_i(x) ≡ 1</code>（已逐点验证）。</li><li><strong>解析梯度</strong>：手写反向传播，包含 <code>∂φ/∂c</code>、<code>∂φ/∂w_b</code>、<code>∂φ/∂w_s</code> 与 <code>∂φ/∂x</code>（通过样条导数公式），并用中心差分校验，最大相对误差 <code>6.89e-11</code>，远低于 <code>1e-6</code> 的验收线。</li><li><strong>训练</strong>：Adam（学习率 0.02，分段减半），3000 步，损失为 MSE 加样条系数 L1 正则；L1 强度由进化单元搜索。</li><li><strong>解释性</strong>：训练结束后可直接画出每条边的函数曲线（图 4），这是 MLP 做不到的。</li></ul>
+<h3>4.3 训练结果</h3>
+<figure><img src="figs/fig_kan_train.png" alt="图 3 KAN 训练曲线（拟合模糊单元残差）"><figcaption>图 3 KAN 训练曲线（拟合模糊单元残差）</figcaption></figure>
+<figure><img src="figs/fig_edges.png" alt="图 4 KAN 学到的边函数"><figcaption>图 4 KAN 学到的边函数</figcaption></figure>
+<p>第一层的 16 条边函数（2 个输入 × 8 个隐节点）呈现出不同的振荡模式：有的负责低频包络，有的负责高频细节，这正是"边函数即函数基"的直观体现；第二层 8 条边函数则负责把隐层特征线性组合成输出。</p>
+<h2>5 模糊控制单元</h2>
+<h3>5.1 结构</h3>
+<p>模糊单元是一个 Sugeno 型模糊系统：</p>
+<ul><li>两个输入 <code>x1, x2</code> 各配置 <code>n_r</code> 个高斯隶属函数 <code>μ_i(x)=exp(−(x−c_i)²/(2σ²))</code>，<code>c_i</code> 在 <code>[−1,1]</code> 上均匀分布；</li><li>规则采用乘积 t-范数：<code>w_{ij}(x)=μ_i(x1)·μ_j(x2)</code>，归一化后得到触发强度；</li><li>每条规则的后件是线性函数 <code>a_{ij,1}x1 + a_{ij,2}x2 + a_{ij,0}</code>，输出为加权平均。</li></ul>
+<p>后件参数对输出是线性的，因此训练只需一次岭回归：构造设计矩阵 <code>Φ=[g_r·x1, g_r·x2, g_r]</code>，解 <code>θ=(ΦᵀΦ+εI)⁻¹Φᵀy</code>。这一步不需要迭代，稳定、可复现，也避免了模糊系统常见的"参数爆炸"。</p>
+<h3>5.2 与工具箱的一致性</h3>
+<p>为了确认手写推理没有错误，用 Fuzzy Logic Toolbox 的 <code>evalfis</code> 对同一 FIS 交叉验证，两者在测试点上的最大差为 <code>4.77e-15</code>（机器精度量级）。这也是 Simulink 中 Fuzzy Logic Controller 块能直接调用该 <code>.fis</code> 文件的前提。</p>
+<figure><img src="figs/fig_fuzzy.png" alt="图 5 模糊单元的隶属函数与输出曲面"><figcaption>图 5 模糊单元的隶属函数与输出曲面</figcaption></figure>
+<p>模糊单元单独逼近时误差较大（见第 7 节），但它的作用不是"单打独斗"：它提供的是<strong>全局粗模型</strong>，把 KAN 的学习目标从"整个函数"变成"残差"，显著降低了 KAN 的负担——同样结构的 KAN，直接逼近 <code>f</code> 的误差是复合系统的约 2.8 倍。</p>
+<h2>6 进化控制单元</h2>
+<h3>6.1 优化问题</h3>
+<p>进化单元搜索 5 个变量：</p>
+<table><thead><tr><th>变量</th><th>含义</th><th>范围</th></tr></thead><tbody><tr><td><code>n_r</code></td><td>每输入模糊规则数</td><td>{5, 7, 9}</td></tr><tr><td><code>σ</code></td><td>隶属函数宽度</td><td>[0.2, 0.6]</td></tr><tr><td><code>w</code></td><td>KAN 隐层宽度</td><td>{4, 8, 12}</td></tr><tr><td><code>G</code></td><td>样条网格区间数</td><td>{8, 12, 20}</td></tr><tr><td><code>λ</code></td><td>样条系数 L1 强度（对数）</td><td>10^[−7, −3]</td></tr></tbody></table>
+<p>其中 <code>n_r, w, G</code> 为整数变量，通过 <code>intcon</code> 交给 GA 处理。适应度为</p>
+<pre><code>J = RMSE_val + 1e-6 × 参数量</code></pre>
+<p>第一项保证精度，第二项抑制模型膨胀；GA 内部用 700 个训练点和 500 步短训练加速评估，最优结构确定后再用全量数据和 3000 步重训。</p>
+<h3>6.2 搜索过程</h3>
+<p>GA 参数：种群 6、代数 5、锦标赛选择（规模 2）、<code>mutationadaptfeasible</code>、停滞 3 代终止，共 <code>25</code> 次评估。收敛过程见图 6。</p>
+<figure><img src="figs/fig_ga.png" alt="图 6 进化控制单元收敛过程"><figcaption>图 6 进化控制单元收敛过程</figcaption></figure>
+<p>最终选出的结构为</p>
+<pre><code>n_r = 7,  σ = 0.221,  w = 8,  G = 12,  λ = 1.20e-5</code></pre>
+<p>即：中等规模的模糊规则、较窄的隶属函数、8 个隐节点、12 个样条区间。这个组合在验证集上取得了"精度—复杂度"的折中：再增大网络或规则数，验证误差不再下降，而参数量的惩罚开始占主导。</p>
+<h2>7 逼近性能</h2>
+<h3>7.1 指标对比</h3>
+<p>四个模型在 81×81 测试网格上（6561 点）的结果：</p>
+<table><thead><tr><th>模型</th><th>测试 RMSE</th><th>MAE</th><th>最大误差</th><th>R²</th><th>参数量</th></tr></thead><tbody><tr><td>MLP（同参数量）</td><td>9.250e-2</td><td>6.854e-2</td><td>6.459e-1</td><td>0.9708</td><td>409</td></tr><tr><td>仅模糊单元</td><td>3.854e-2</td><td>3.074e-2</td><td>1.559e-1</td><td>0.9949</td><td>147</td></tr><tr><td>仅 KAN（同结构）</td><td>7.292e-3</td><td>4.471e-3</td><td>7.080e-2</td><td>0.99982</td><td>408</td></tr><tr><td><strong>复合系统</strong></td><td><strong>2.597e-3</strong></td><td><strong>1.843e-3</strong></td><td><strong>2.555e-2</strong></td><td><strong>0.99998</strong></td><td>555</td></tr></tbody></table>
+<figure><img src="figs/fig_approx.png" alt="图 7 真实曲面、KAN 逼近、复合系统逼近与误差分布"><figcaption>图 7 真实曲面、KAN 逼近、复合系统逼近与误差分布</figcaption></figure>
+<figure><img src="figs/fig_error_maps.png" alt="图 8 误差热图对比"><figcaption>图 8 误差热图对比</figcaption></figure>
+<figure><img src="figs/fig_ablation.png" alt="图 9 消融对比（对数坐标）"><figcaption>图 9 消融对比（对数坐标）</figcaption></figure>
+<h3>7.2 结果分析</h3>
+<ul><li><strong>复合系统相对同结构 KAN 误差下降约 2.8 倍</strong>：同样的 408 个 KAN 参数，去掉模糊单元后需要独自拟合整个函数，细节能力被低频趋势占用；有了模糊单元的粗模型，KAN 只需拟合残差，误差显著下降。这是"分工"最直接的证据。</li><li><strong>相对参数量相近的 MLP（409 vs 555）误差下降约 35.6 倍</strong>：MLP 的隐层神经元是固定激活函数，拟合多尺度振荡需要更多参数；KAN 的边函数本身就是样条，天然适合表示这种"每个输入方向上的振荡"。</li><li><strong>误差分布</strong>：复合系统的绝对误差在大部分区域低于 0.005，较大的误差集中在 <code>x1≈±1</code> 的边界带和中心高斯隆起附近——边界处样条基的支撑区间较短、可用数据少，属于函数逼近的典型边界效应。</li></ul>
+<h2>8 闭环跟踪应用</h2>
+<p>逼近器不仅能"画曲面"，还能直接用于控制。把参考轨迹取为目标函数沿一条参数路径的取值：</p>
+<pre><code>r(t) = 0.6 · f(0.8·sin(0.1t), 0.8·sin(0.17t+0.4)),  t ∈ [0, 20] s</code></pre>
+<p>被控对象为二阶欠阻尼系统 <code>G(s)=25/(s²+7s+25)</code>，执行器带饱和（±10）与死区（±0.05），采样周期 10 ms。控制律为</p>
+<pre><code>u = sat( α·ŷ(x1,x2) + Kp·e + Ki·∫e + Kd·ė )</code></pre>
+<p>其中 <code>ŷ</code> 是复合逼近器输出（前馈），<code>e=r−y</code>。进化单元对 <code>α, Kp, Ki, Kd</code> 做第二次离线整定，并与"纯 PID 反馈"（同样由 GA 整定）对比。</p>
+<figure><img src="figs/fig_closed_loop.png" alt="图 10 闭环跟踪响应与误差"><figcaption>图 10 闭环跟踪响应与误差</figcaption></figure>
+<table><thead><tr><th>方案</th><th>ITAE</th><th>稳态 RMSE（t≥1 s）</th><th>稳态最大误差（t≥1 s）</th><th>控制量均方根</th></tr></thead><tbody><tr><td>仅 PID 反馈</td><td>1.077</td><td>0.0058</td><td>0.0162</td><td>0.413</td></tr><tr><td>复合前馈 + PID</td><td>0.387</td><td>0.0023</td><td>0.0072</td><td>0.394</td></tr></tbody></table>
+<p>前馈把"参考轨迹的高频形状"提前送入执行器，PID 只需处理模型误差与对象动态，ITAE 下降约 64%；这也是逼近精度的实际价值：逼近误差越小，前馈越接近理想的逆模型。</p>
+<h2>9 Simulink 模型</h2>
+<figure><img src="figs/fig_simulink.png" alt="图 11 Simulink 模型仿真结果"><figcaption>图 11 Simulink 模型仿真结果</figcaption></figure>
+<p><code>final_control.slx</code> 由脚本 <code>buildSimulinkModel.m</code> 程序化生成，包含两条支路：</p>
+<ul><li><strong>逼近支路</strong>：两个正弦扫描信号 → Mux → KAN（MATLAB Function 块，权重以数值字面量内联）+ 模糊逻辑控制器块（读取 <code>fuzzy_residual.fis</code>）→ 复合输出，与真值函数一起送示波器和 To Workspace；</li><li><strong>跟踪支路</strong>：参考 <code>r</code> → 控制器块（KAN + 模糊 + PID，状态用 persistent 保存）→ 饱和 → 死区 → 离散状态空间对象 → 反馈。</li></ul>
+<p>模型完全自包含：KAN 权重内联在函数块里，FIS 通过模型的 <code>PreLoadFcn</code> 自动从 <code>fuzzy_residual.fis</code> 载入，打开模型即可运行，不依赖训练数据或工作区变量。</p>
+<p>一致性校验：Simulink 与 MATLAB 实现逐点对比，逼近支路最大偏差 <code>3.72e-11</code>，跟踪支路最大偏差 <code>3.27e-9</code>，远低于 <code>1e-6</code>。这说明"文档里的公式—MATLAB 实现—Simulink 模型"三者是同一套东西。</p>
+<figure><img src="figs/fig_simulink_model.png" alt="图 12 Simulink 模型截图"><figcaption>图 12 Simulink 模型截图</figcaption></figure>
+<h2>10 自检与可复现性</h2>
+<p>每次运行 <code>run_all.m</code> 都会重新执行以下自检，结果写入 <code>results/verification.txt</code>：</p>
+<table><thead><tr><th>检查项</th><th>方法</th><th>结果</th></tr></thead><tbody><tr><td>KAN 解析梯度</td><td>中心差分 vs 反向传播，随机 6 个参数</td><td><code>6.89e-11</code></td></tr><tr><td>模糊推理</td><td>手写 T-S vs <code>evalfis</code></td><td><code>4.77e-15</code></td></tr><tr><td>样条基</td><td>单位分解与导数差分</td><td>逐点验证通过</td></tr><tr><td>Simulink 一致性</td><td>与 MATLAB 逐点对比</td><td>逼近 <code>3.72e-11</code>，跟踪 <code>3.27e-9</code></td></tr><tr><td>可复现性</td><td>固定种子（2026）重跑</td><td>指标一致</td></tr></tbody></table>
+<p>数值实验全部在 CPU 上完成，<code>run_all.m</code> 单次运行约 5 分钟。</p>
+<h2>11 文件清单与运行方法</h2>
+<h3>11.1 一键复现</h3>
+<pre><code>cd(&#x27;C:\Users\xiangpanyuan\Documents\MATLAB\final_test&#x27;)
+run_all</code></pre>
+<p>生成物：<code>figs/</code>（全部图片）、<code>results/</code>（指标表、校验记录、数据）、<code>models/</code>（训练好的网络）、<code>final_control.slx</code>。</p>
+<h3>11.2 文件说明</h3>
+<p>整个工程只有 8 个 <code>.m</code> 文件，按职责合并：</p>
+<table><thead><tr><th>文件</th><th>作用</th></tr></thead><tbody><tr><td><code>CIA.m</code></td><td>核心库（类）：参数、目标函数、采样、B 样条基、KAN（前向/解析梯度/Adam/梯度校验）、MLP、Sugeno 模糊单元、GA 结构搜索、误差指标</td></tr><tr><td><code>trainSystem.m</code></td><td>三单元总装：GA 选结构 → 模糊拟合全局趋势 → KAN 拟合残差 → 消融对照 → 保存模型与 <code>.fis</code></td></tr><tr><td><code>evaluateSystem.m</code></td><td>逼近评估：图 2–9 与指标表</td></tr><tr><td><code>trackReference.m</code></td><td>闭环跟踪应用：第二次 GA 整定、图 10、<code>results/tracking.mat</code></td></tr><tr><td><code>buildSimulinkModel.m</code></td><td>生成 <code>final_control.slx</code>（含函数块源码生成，权重内联）</td></tr><tr><td><code>checkSimulink.m</code></td><td>Simulink 仿真与一致性校验、图 11–12</td></tr><tr><td><code>drawSystemDiagram.m</code></td><td>图 1 系统控制框图</td></tr><tr><td><code>run_all.m</code></td><td>一键全流程与自检记录</td></tr><tr><td><code>说明文档.md</code> / <code>说明文档.html</code></td><td>本文档（HTML 可直接打印为 PDF）</td></tr><tr><td><code>final_control.slx</code></td><td>Simulink 模型</td></tr><tr><td><code>fuzzy_residual.fis</code></td><td>模糊单元设计文件</td></tr></tbody></table>
+<h3>11.3 打开 Simulink 模型</h3>
+<p>直接双击 <code>final_control.slx</code> 即可。模型会在加载时执行 <code>PreLoadFcn</code>，从当前目录的 <code>fuzzy_residual.fis</code> 读取模糊系统；若把模型复制到别处，需要同时复制该 <code>.fis</code> 文件。</p>
+<h2>12 讨论与局限</h2>
+<ol><li><strong>KAN 的优势是"任务相关"的。</strong> 公平对比研究 <a href="https://arxiv.org/abs/2407.16674">KAN or MLP: A Fairer Comparison</a> 指出，在参数/计算量对齐后，KAN 的优势主要体现在符号公式与样条表示类任务，而不是所有任务。本实验恰好属于前者：目标函数是多尺度振荡，KAN 的边函数就是样条，因此优势明显；这并不意味着 KAN 在所有逼近问题里都优于 MLP。</li><li><strong>模糊单元的作用依赖 KAN 的容量。</strong> 若把 KAN 做得足够大，它能独自拟合整个函数，模糊单元的增益会变小；本实验的"分工"是在给定预算下的最优分配，这一点在第 7 节的消融中如实体现。</li><li><strong>GA 是离线的、短训练的。</strong> 适应度用 500 步短训练评估，与 3000 步全量训练之间存在偏差；结构搜索的收益因此有限，最终精度主要来自全量重训。在线进化或代理模型辅助的进化是可行的改进方向。</li><li><strong>规模较小。</strong> <code>[2,8,1]</code> 的 KAN 与 49 条规则足以说明问题，但不代表大规模场景的表现；样条网格更大时可以加入 KAN 论文中的网格扩展（grid extension）技巧。</li><li><strong>没有引入噪声。</strong> 当前目标是确定性函数；若加入测量噪声，模糊单元的鲁棒性优势会更明显，但也会引入新的超参数（噪声水平、正则强度），超出本次实验范围。</li></ol>
+<h2>13 参考文献</h2>
+<ol><li>Z. Liu, Y. Wang, S. Vaidya, et al. *KAN: Kolmogorov–Arnold Networks.* arXiv:2404.19756, 2024. &lt;https://arxiv.org/abs/2404.19756&gt;</li><li>Z. Liu, P. Ma, Y. Wang, et al. *KAN 2.0: Kolmogorov–Arnold Networks Meet Science.* arXiv:2408.10205, 2024. &lt;https://arxiv.org/abs/2408.10205&gt;</li><li>R. Yu, W. Yu, X. Wang. *KAN or MLP: A Fairer Comparison.* arXiv:2407.16674, 2024. &lt;https://arxiv.org/abs/2407.16674&gt;</li><li>L.-X. Wang. Fuzzy systems are universal approximators. *IEEE International Conference on Fuzzy Systems*, 1992.</li><li>M. Kawato. Feedback-error-learning neural network for supervised motor learning. In *Advanced Neural Computers*, 1990.</li></ol>
+</body>
+</html>

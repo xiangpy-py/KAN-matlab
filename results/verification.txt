@@ -1,0 +1,7 @@
+数值与一致性自检
+
+KAN 梯度有限差分校验（最大相对误差）: 6.889e-11
+手写 T-S 推理与 evalfis 最大差          : 4.774e-15
+Simulink vs MATLAB 逼近输出最大偏差    : 3.721e-11
+Simulink vs MATLAB 跟踪输出最大偏差    : 3.272e-09
+结论: true
